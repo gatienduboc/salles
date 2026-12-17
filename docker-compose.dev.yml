@@ -10,9 +10,17 @@ services:
   db:
     container_name: ${FULLNAME}-db
     image: mariadb:10.11
+    # L'image passe déjà à mysql via gosu (SETUID/SETGID). cap_drop: [ALL]
+    # empêcherait le healthcheck.
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /run/mysqld
+      - /var/tmp
     command: --default-authentication-plugin=mysql_native_password --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
     volumes:
-      - ./data/mariadb:/var/lib/mysql
+      - mariadb_data:/var/lib/mysql
     restart: unless-stopped
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
@@ -32,6 +40,12 @@ services:
   backend:
     container_name: ${FULLNAME}-api-dev
     image: node:22-alpine
+    user: node
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs:
+      - /tmp
     working_dir: /app
     command: sh -c "npm install && npx knex migrate:latest && npm run dev"
     restart: unless-stopped
@@ -51,9 +65,10 @@ services:
       SITE_PUBLIC_URL: https://${DOMAIN}
       NOMINATIM_USER_AGENT: ${NOMINATIM_USER_AGENT}
     volumes:
-      - ./backend:/app
+      - ./backend:/app:ro
       - backend_node_modules:/app/node_modules
-      - ./data/uploads:/app/uploads
+      - uploads:/app/uploads
+      - backend_cache:/home/node
     depends_on:
       db:
         condition: service_healthy
@@ -61,6 +76,12 @@ services:
   frontend:
     container_name: ${FULLNAME}-web-dev
     image: node:22-alpine
+    user: node
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs:
+      - /tmp
     working_dir: /app
     command: sh -c "npm install && npm run dev -- --host 0.0.0.0"
     restart: unless-stopped
@@ -69,8 +90,9 @@ services:
       VITE_PROXY_TARGET: http://backend:3000
       VITE_HMR_HOST: ${DOMAIN}
     volumes:
-      - ./frontend:/app
+      - ./frontend:/app:ro
       - frontend_node_modules:/app/node_modules
+      - frontend_cache:/home/node
     labels:
       - "traefik.enable=true"
       - "traefik.http.routers.${FULLNAME}-web-dev.rule=Host(`${DOMAIN}`)"
@@ -87,3 +109,7 @@ services:
 volumes:
   backend_node_modules:
   frontend_node_modules:
+  backend_cache:
+  frontend_cache:
+  uploads:
+  mariadb_data:

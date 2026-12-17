@@ -1,22 +1,22 @@
 # Développement
 
-## Stack Docker dev (recommandé)
+Le serveur de dev public est déjà en ligne : `https://salle-dev.gatien-duboc.fr` (Vite + `node --watch` sur apps-dev `10.20.0.33:8084`), groupe Pocket ID `edge-dev`. `https://salle.gatien-duboc.fr` est le nginx de prod sur apps-perso. Pour un essai sans compte, servir un build (`vite build` + nginx). Détail : [AGENTS.md](../AGENTS.md).
 
-Tout tourne en Docker avec **code monté en volume** : pas de `docker compose build` à chaque modification.
+## Stack Docker locale
+
+`docker-compose.dev.yml` monte le code et lance Vite. Ses labels Traefik publient l'hôte `${DOMAIN}` **sans** `dev-forward-auth`. `.env.example` pose `DOMAIN=salle.gatien-duboc.fr`. Ce compose ne sert pas `salle-dev`, et il ne doit pas être accroché à un edge public. Ne pas copier cet exemple tel quel pour une URL publique. Ne pas mettre `salle.gatien-duboc.fr` ni `salle-dev.gatien-duboc.fr` dans `DOMAIN`.
 
 ```bash
-cp .env.example .env   # une fois
+# Uniquement hors Traefik public. Choisir un DOMAIN qui n'est pas une URL publique.
+cp .env.example .env
 make dev-up
 # ou : docker compose -f docker-compose.dev.yml up -d
 ```
 
 | URL | Service |
 |-----|---------|
-| **https://${DOMAIN}** (ex. salle.gatien-duboc.fr) | Frontend via Traefik (Vite HMR) |
-| **https://${DOMAIN}/api** | API (proxy Vite → backend) |
+| l'hôte de `${DOMAIN}`, s'il n'est pas public | Frontend Vite de ce compose, sans porte Pocket ID |
 | localhost:3307 | MariaDB (accès direct optionnel) |
-
-Les ports 5173 / 3000 ne sont plus exposés sur l’hôte : tout passe par Traefik et le vrai domaine.
 
 Logs en direct : `make dev-logs`
 
@@ -90,10 +90,4 @@ make test
 
 ## Passer en production
 
-Quand le dev vous convient, voir [deployment.md](deployment.md) :
-
-1. `make dev-down` (arrêter la stack dev)
-2. `make prod-up` (images buildées + Traefik)
-3. Seeds si besoin : `docker compose exec backend npx knex seed:run`
-
-**Important** : ne pas lancer `docker compose up` et `docker-compose.dev.yml` en même temps sur les mêmes ports (3000, 5173).
+L'URL publique `https://salle.gatien-duboc.fr` est le nginx d'apps-perso. Ne pas la produire avec `make prod-up`. [deployment.md](deployment.md) décrit l'ancien passage local (build + Traefik) : ce n'est pas le déploiement public.

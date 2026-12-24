@@ -1,4 +1,5 @@
-# Prod Daenerys : pas de réseau Traefik local. edge-prod publie les hôtes.
+# Prod : VM apps-perso, /opt/salle. Pas de Traefik local, edge-prod publie les hôtes.
+# Dev : docker-compose.dev.yml. Déploiement : docs/deployment.md (GIT_SHA inscrit le commit dans les images).
 # Le .env du projet fournit les secrets (ne pas le committer).
 
 networks:
@@ -8,7 +9,7 @@ networks:
 services:
   db:
     container_name: ${FULLNAME}-db
-    image: mariadb:10.11
+    image: mariadb:10.11.20
     command: --default-authentication-plugin=mysql_native_password --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
     volumes:
       - ./data/mariadb:/var/lib/mysql
@@ -28,7 +29,10 @@ services:
 
   backend:
     container_name: ${FULLNAME}-api
-    build: ./backend
+    build:
+      context: ./backend
+      labels:
+        org.opencontainers.image.revision: ${GIT_SHA:-}
     restart: unless-stopped
     environment:
       NODE_ENV: production
@@ -61,6 +65,8 @@ services:
     container_name: ${FULLNAME}-web
     build:
       context: ./frontend
+      labels:
+        org.opencontainers.image.revision: ${GIT_SHA:-}
       args:
         VITE_API_BASE_URL: https://${DOMAIN}/api
     restart: unless-stopped

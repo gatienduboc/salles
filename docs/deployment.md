@@ -16,10 +16,18 @@
 
 https://salle.gatien-duboc.fr tourne sur la VM `apps-perso`, dans `/opt/salle` : un clone de ce dépôt sur `main`, plus un `.env` hors git. **Ne rien modifier directement sur le serveur** : une mise à jour écraserait le changement.
 
+Le serveur n'a pas de clé pour lire ce dépôt privé : `git pull` y échoue. Le code arrive donc par un bundle, depuis un clone à jour sur le poste.
+
 ```bash
+# Sur le poste
+git fetch origin && git bundle create salle.bundle origin/main
+scp salle.bundle apps-perso:/tmp/
+
+# Sur apps-perso
 cd /opt/salle
 git status --short        # doit être vide
-git pull --ff-only
+git fetch /tmp/salle.bundle refs/remotes/origin/main:refs/remotes/origin/main
+git merge --ff-only origin/main
 GIT_SHA=$(git rev-parse HEAD) docker compose up -d --build
 ```
 

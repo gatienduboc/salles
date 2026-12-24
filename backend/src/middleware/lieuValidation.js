@@ -1,4 +1,5 @@
 import { body, validationResult } from 'express-validator';
+import { parseLieuDetails } from '../schemas/lieuDetails.js';
 
 const nullableBool = (field) =>
   body(field)
@@ -26,6 +27,23 @@ const optionalFields = [
     .isISO8601()
     .toDate()
     .withMessage('date_dernier_evenement invalide'),
+  body('capacite_assis').optional({ nullable: true }).isInt({ min: 0 }),
+  body('capacite_debout').optional({ nullable: true }).isInt({ min: 0 }),
+  body('surface_m2').optional({ nullable: true }).isInt({ min: 0 }),
+  body('email').optional({ nullable: true }).isString().trim(),
+  body('site_web').optional({ nullable: true }).isString().trim(),
+  body('details')
+    .optional({ nullable: true })
+    .custom((v) => {
+      if (v === null) return true;
+      parseLieuDetails(v);
+      return true;
+    })
+    .withMessage('details invalide'),
+  body('latitude').optional({ nullable: true }).isFloat({ min: -90, max: 90 }),
+  body('longitude').optional({ nullable: true }).isFloat({ min: -180, max: 180 }),
+  body('google_place_id').optional({ nullable: true }).isString().trim(),
+  body('google_maps_url').optional({ nullable: true }).isString().trim(),
 ];
 
 export const lieuCreateRules = [

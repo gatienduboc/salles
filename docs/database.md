@@ -20,12 +20,16 @@ Profil prestataire :
 Champs métier + géocodage :
 
 - `latitude`, `longitude`, `ville`, `code_postal`
+- `google_place_id`, `google_maps_url`
 - `geocoded_at`, `geocode_error`
 - `type` : `blacklist` | `favori`
+- `capacite_assis`, `capacite_debout`, `surface_m2`
+- `email`, `site_web`
+- `details` (JSON) — sections `son`, `cuisine`, `electricite`, `espaces`, `materiel`, `reglement`, `general` (schéma : `backend/src/schemas/lieuDetails.js`)
 
 ### photos
 
-`lieu_id` → `lieux.id` (CASCADE), `filename`
+`lieu_id` → `lieux.id` (CASCADE), `filename`, `category` (`general`, `tableau_electrique`, `cuisine`, `salle`, `exterieur`, `acces`)
 
 ### lieu_ratings
 

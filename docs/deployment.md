@@ -5,63 +5,30 @@
 | | Développement | Production |
 |---|---------------|------------|
 | Fichier Compose | `docker-compose.dev.yml` | `docker-compose.yml` |
-| Commande | `make dev-up` | `make prod-up` |
+| Commande | `make dev-up` | voir ci-dessous |
 | Code | Volumes → hot reload | Copié dans l’image au **build** |
 | Frontend | Vite `:5173` | Nginx + fichiers statiques |
 | Backend | `npm run dev` (`--watch`) | `node src/index.js` |
-| Exposition | Ports locaux 5173, 3000 | Traefik + HTTPS |
+| Exposition | Ports locaux 5173, 3000 | `edge-prod` (HTTPS) → ports 8088 et 8089 |
 | API côté navigateur | `http://localhost:3000` ou proxy `/api` | `https://${DOMAIN}/api` |
 
-## Passage dev → prod (checklist)
+## Déployer la production
 
-1. **Arrêter le dev** pour libérer les ports :
-   ```bash
-   make dev-down
-   ```
+https://salle.gatien-duboc.fr tourne sur la VM `apps-perso`, dans `/opt/salle` : un clone de ce dépôt sur `main`, plus un `.env` hors git. **Ne rien modifier directement sur le serveur** : une mise à jour écraserait le changement.
 
-2. **Vérifier `.env`** (secrets, domaines) :
-   - `DOMAIN`, `API_DOMAIN`
-   - `JWT_SECRET`, mots de passe MySQL
-   - `NOMINATIM_USER_AGENT` avec une URL de contact valide
+```bash
+cd /opt/salle
+git status --short        # doit être vide
+git pull --ff-only
+GIT_SHA=$(git rev-parse HEAD) docker compose up -d --build
+```
 
-3. **Construire et lancer la prod** :
-   ```bash
-   make prod-up
-   ```
-   Équivalent : `docker compose up -d --build`
-
-4. **Migrations** (exécutées au démarrage du conteneur backend) ; seeds optionnels :
-   ```bash
-   docker compose exec backend npx knex seed:run
-   ```
-
-5. **Contrôles** :
-   - https://${DOMAIN} — interface
-   - https://${DOMAIN}/api/health — API via proxy Nginx
-   - `docker compose ps` — tous les services `Up`
-
-6. **Après chaque changement de code en prod** :
-   ```bash
-   docker compose up -d --build backend frontend
-   ```
-   (ou `make prod-up` pour tout reconstruire)
-
-## Prérequis
-
-- Réseau Docker externe `traefik_web_bk`
-- DNS `DOMAIN` et éventuellement `API_DOMAIN` pointant vers le serveur
-- Certificats gérés par Traefik (`lets-encrypt`)
+- `GIT_SHA` inscrit le commit dans les images : le contrôle nocturne d'ops-mcp compare ce commit à `main`.
+- Les migrations s'exécutent au démarrage du backend. Faire un dump avant une version qui en ajoute, ou avant un changement de MariaDB.
+- Contrôles : `docker compose ps`, l'accueil et `/api/health`.
+- Pas de réseau Traefik local : `edge-prod` route vers les ports 8088 (web) et 8089 (API).
 
 ## Sauvegardes
 
 - `./data/mariadb` — base MariaDB
 - `./data/uploads` — photos des lieux
-
-## Retour en dev
-
-```bash
-make prod-down
-make dev-up
-```
-
-Les données MariaDB sont **partagées** entre dev et prod si vous utilisez le même volume `./data/mariadb`.

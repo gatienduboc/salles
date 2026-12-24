@@ -252,4 +252,43 @@ describe('Lieux API', () => {
 
     expect(deleted.status).toBe(204);
   });
+
+  it('POST avec capacités, contact et details JSON', async () => {
+    const { token } = await createUser();
+
+    const created = await request(app)
+      .post('/lieux')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        nom: 'Salle détaillée',
+        adresse: '10 rue Détail, 67000 Strasbourg',
+        capacite_assis: 120,
+        capacite_debout: 200,
+        surface_m2: 350,
+        email: 'contact@salle.fr',
+        site_web: 'https://salle.example.fr',
+        details: {
+          son: {
+            prise_elec_interieur: true,
+            limiteur_present: false,
+            zones_sonoriser: ['interieur'],
+            commentaire: 'Prises scène',
+          },
+        },
+      });
+
+    expect(created.status).toBe(201);
+    expect(created.body.capacite_assis).toBe(120);
+    expect(created.body.email).toBe('contact@salle.fr');
+    expect(created.body.details.son.prise_elec_interieur).toBe(true);
+    expect(created.body.details.son.zones_sonoriser).toContain('interieur');
+
+    const got = await request(app).get(`/lieux/${created.body.id}`);
+    expect(got.body.details.son.commentaire).toBe('Prises scène');
+  });
+
+  it('GET /lieux/place-search sans JWT → 401', async () => {
+    const res = await request(app).get('/lieux/place-search').query({ q: 'château' });
+    expect(res.status).toBe(401);
+  });
 });

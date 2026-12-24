@@ -6,7 +6,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { db } from '../db/knex.js';
 import { authenticateJWT } from '../middleware/auth.js';
 import { config } from '../config/index.js';
-import { formatLieu } from '../services/lieux.js';
+import { PHOTO_CATEGORIES } from '../schemas/lieuDetails.js';
 
 const router = Router();
 
@@ -43,11 +43,17 @@ router.post(
         return res.status(400).json({ error: 'Aucun fichier envoyé' });
       }
 
+      const category =
+        req.body?.category && PHOTO_CATEGORIES.includes(req.body.category)
+          ? req.body.category
+          : 'general';
+
       const rows = [];
       for (const file of req.files) {
         const [id] = await db('photos').insert({
           lieu_id: lieu.id,
           filename: file.filename,
+          category,
         });
         rows.push(
           await db('photos').where({ id }).first()
@@ -56,8 +62,9 @@ router.post(
 
       const photos = rows.map((p) => ({
         id: p.id,
-        url: `${config.apiPublicUrl}/uploads/${p.filename}`,
+        url: `${config.sitePublicUrl}/uploads/${p.filename}`,
         filename: p.filename,
+        category: p.category || 'general',
         created_at: p.created_at,
       }));
 

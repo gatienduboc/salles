@@ -29,6 +29,8 @@ Base URL : `http://localhost:3000` (dev) ou `https://salle.example.fr/api` (prod
 | GET | `/lieux/map` | Optionnel (note perso) |
 | GET | `/lieux/auteurs` | Non |
 | GET | `/lieux/:id` | Non |
+| GET | `/lieux/place-search?q=…` | JWT (min. 3 car., Google Places) |
+| POST | `/lieux/place-from-url` | JWT `{ url }` — import lien Google Maps |
 | POST | `/lieux` | JWT |
 | PUT | `/lieux/:id` | JWT |
 | DELETE | `/lieux/:id` | JWT |
@@ -126,11 +128,21 @@ Utilisé par le formulaire « Nouveau lieu » (autocomplétion OpenStreetMap, Fr
 
 ### Champs optionnels (POST / PUT)
 
-`type`, `nom_gerant`, `telephone`, `fumee_interdite`, `confetti_interdit`, `db_limite` (entier ≥ 0), `acces_difficile`, `proprio_relou`, `commentaire`, `heure_fermeture`, `sono_imposee`, `date_dernier_evenement` (ISO date)
+`type`, `nom_gerant`, `telephone`, `email`, `site_web`, `capacite_assis`, `capacite_debout`, `surface_m2`, `fumee_interdite`, `confetti_interdit`, `db_limite` (entier ≥ 0), `acces_difficile`, `proprio_relou`, `commentaire`, `heure_fermeture`, `sono_imposee`, `date_dernier_evenement` (ISO date), `details` (objet JSON par section métier — voir [lieux-champs.md](./lieux-champs.md))
+
+Préremplissage Google (création) : `latitude`, `longitude`, `google_place_id`, `google_maps_url`, `ville`, `code_postal` — le géocodage serveur est ignoré si coords + place_id sont fournis.
 
 Booléens : `true`, `false` ou `null` (inconnu).
 
 `auteur_id` : renseigné automatiquement à la création.
+
+### GET /lieux/place-search
+
+`?q=` (3–200 caractères, JWT). Réponse : `{ suggestions: [{ nom, adresse, latitude, longitude, google_place_id, google_maps_url }], error? }`.
+
+### POST /lieux/place-from-url
+
+Corps `{ url }` (10–2000 car.). Réponse `{ place: { … } }` ou `{ error }`.
 
 ## Administration (JWT + rôle `admin`)
 
@@ -171,7 +183,7 @@ Compte admin initial : email `ADMIN_EMAIL` (défaut `gatien.duboc@gmail.com`), p
 
 | Méthode | Route | Auth |
 |---------|-------|------|
-| POST | `/lieux/:id/photos` | JWT (multipart `photos`) |
+| POST | `/lieux/:id/photos` | JWT (multipart `photos`, champ `category` optionnel) |
 | DELETE | `/lieux/:id/photos/:photoId` | JWT |
 
 ## Exemples curl

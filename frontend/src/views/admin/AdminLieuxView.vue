@@ -4,6 +4,15 @@ import { useRoute, useRouter, RouterLink } from 'vue-router';
 import { api } from '../../api/client.js';
 import AdminLayout from '../../components/AdminLayout.vue';
 import LieuTypeBadge from '../../components/LieuTypeBadge.vue';
+import { detailsHasAnyContent } from '../../constants/lieuDetails.js';
+
+function formatCapacity(l) {
+  const parts = [];
+  if (l.capacite_assis != null) parts.push(`${l.capacite_assis} assis`);
+  if (l.capacite_debout != null) parts.push(`${l.capacite_debout} debout`);
+  if (l.surface_m2 != null) parts.push(`${l.surface_m2} m²`);
+  return parts.length ? parts.join(' · ') : '—';
+}
 
 const route = useRoute();
 const router = useRouter();
@@ -215,6 +224,8 @@ watch(
             <th>Type</th>
             <th>Auteur</th>
             <th>Ville</th>
+            <th>Capacité</th>
+            <th>Détails</th>
             <th>Géo</th>
             <th></th>
           </tr>
@@ -232,6 +243,11 @@ watch(
             <td><LieuTypeBadge :type="l.type" /></td>
             <td>{{ l.auteur?.pseudo || '—' }}</td>
             <td>{{ l.ville || '—' }}</td>
+            <td class="admin-capacity">{{ formatCapacity(l) }}</td>
+            <td>
+              <span v-if="detailsHasAnyContent(l.details)" class="admin-details-badge" title="Infos prestataires renseignées">✓</span>
+              <span v-else title="Pas de détails prestataires">—</span>
+            </td>
             <td>
               <span
                 v-if="l.geocode_error"

@@ -1,13 +1,9 @@
-# Production : images buildées + Traefik. Dev hot reload : docker-compose.dev.yml (make dev-up).
+# Prod Daenerys : pas de réseau Traefik local. edge-prod publie les hôtes.
+# Le .env du projet fournit les secrets (ne pas le committer).
 
 networks:
   app_backend:
     driver: bridge
-    ipam:
-      config:
-        - subnet: 10.10.13.0/24
-  traefik_web_bk:
-    external: true
 
 services:
   db:
@@ -22,18 +18,13 @@ services:
       MYSQL_DATABASE: ${MYSQL_DATABASE}
       MYSQL_USER: ${MYSQL_USER}
       MYSQL_PASSWORD: ${MYSQL_PASSWORD}
-    labels:
-      - "traefik.enable=false"
     networks:
-      app_backend:
-        ipv4_address: 10.10.13.2
-    ports:
-      - "3307:3306"
+      - app_backend
     healthcheck:
       test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
       interval: 10s
       timeout: 5s
-      retries: 5
+      retries: 10
 
   backend:
     container_name: ${FULLNAME}-api
@@ -53,19 +44,15 @@ services:
       UPLOAD_DIR: /app/uploads
       API_PUBLIC_URL: https://${API_DOMAIN}
       NOMINATIM_USER_AGENT: ${NOMINATIM_USER_AGENT}
+      GOOGLE_MAPS_API_KEY: ${GOOGLE_MAPS_API_KEY}
+      GOOGLE_MAPS_MIN_INTERVAL_MS: ${GOOGLE_MAPS_MIN_INTERVAL_MS:-250}
+      GOOGLE_MAPS_TIMEOUT_MS: ${GOOGLE_MAPS_TIMEOUT_MS:-8000}
     volumes:
       - ./data/uploads:/app/uploads
-    labels:
-      - "traefik.enable=true"
-      - "traefik.http.routers.${FULLNAME}-api.rule=Host(`${API_DOMAIN}`)"
-      - "traefik.http.routers.${FULLNAME}-api.entrypoints=web,websecure"
-      - "traefik.http.routers.${FULLNAME}-api.tls=true"
-      - "traefik.http.routers.${FULLNAME}-api.tls.certresolver=lets-encrypt"
-      - "traefik.http.services.${FULLNAME}-api.loadbalancer.server.port=3000"
+    ports:
+      - "10.20.0.23:8089:3000"
     networks:
-      traefik_web_bk: {}
-      app_backend:
-        ipv4_address: 10.10.13.3
+      - app_backend
     depends_on:
       db:
         condition: service_healthy
@@ -75,18 +62,11 @@ services:
     build:
       context: ./frontend
       args:
-        # Même origine : Nginx proxy /api → backend (évite souci cert sur sous-domaine API)
         VITE_API_BASE_URL: https://${DOMAIN}/api
     restart: unless-stopped
-    labels:
-      - "traefik.enable=true"
-      - "traefik.http.routers.${FULLNAME}-web.rule=Host(`${DOMAIN}`)"
-      - "traefik.http.routers.${FULLNAME}-web.entrypoints=web,websecure"
-      - "traefik.http.routers.${FULLNAME}-web.tls=true"
-      - "traefik.http.routers.${FULLNAME}-web.tls.certresolver=lets-encrypt"
-      - "traefik.http.services.${FULLNAME}-web.loadbalancer.server.port=80"
+    ports:
+      - "10.20.0.23:8088:80"
     networks:
-      traefik_web_bk: {}
-      app_backend: {}
+      - app_backend
     depends_on:
       - backend

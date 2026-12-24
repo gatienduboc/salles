@@ -7,11 +7,14 @@ import LieuMap from '../components/LieuMap.vue';
 import LieuTypeBadge from '../components/LieuTypeBadge.vue';
 import LieuVote from '../components/LieuVote.vue';
 import LieuNavigationLinks from '../components/LieuNavigationLinks.vue';
+import LieuDetailsDisplay from '../components/LieuDetailsDisplay.vue';
+import { PHOTO_CATEGORY_LABELS } from '../constants/lieuDetails.js';
 
 const route = useRoute();
 const auth = useAuthStore();
 const lieu = ref(null);
 const uploadFiles = ref(null);
+const photoCategory = ref('general');
 
 function fmtBool(v) {
   if (v === null || v === undefined) return null;
@@ -26,6 +29,7 @@ async function uploadPhotos() {
   if (!uploadFiles.value?.length) return;
   const fd = new FormData();
   for (const f of uploadFiles.value) fd.append('photos', f);
+  fd.append('category', photoCategory.value);
   await api(`/lieux/${route.params.id}/photos`, { method: 'POST', body: fd });
   uploadFiles.value = null;
   await load();
@@ -63,6 +67,20 @@ onMounted(load);
     <p v-if="lieu.ville">
       Ville : {{ lieu.ville }}
       <span v-if="lieu.code_postal">({{ lieu.code_postal }})</span>
+    </p>
+    <p
+      v-if="lieu.capacite_assis || lieu.capacite_debout || lieu.surface_m2"
+      class="lieu-capacity-line"
+    >
+      <span v-if="lieu.capacite_assis">{{ lieu.capacite_assis }} assis</span>
+      <span v-if="lieu.capacite_debout"> · {{ lieu.capacite_debout }} debout</span>
+      <span v-if="lieu.surface_m2"> · {{ lieu.surface_m2 }} m²</span>
+    </p>
+    <p v-if="lieu.site_web">
+      <a :href="lieu.site_web" target="_blank" rel="noopener noreferrer">{{ lieu.site_web }}</a>
+    </p>
+    <p v-if="lieu.email">
+      <a :href="`mailto:${lieu.email}`">{{ lieu.email }}</a>
     </p>
 
     <div class="card detail-grid">
@@ -121,6 +139,10 @@ onMounted(load);
     </div>
 
     <p v-if="lieu.commentaire" class="card">{{ lieu.commentaire }}</p>
+
+    <h2 v-if="lieu.details">Infos prestataires</h2>
+    <LieuDetailsDisplay :details="lieu.details" />
+
     <p v-if="lieu.geocode_error" style="color: var(--accent-soft)">{{ lieu.geocode_error }}</p>
 
     <div class="card map-wrap" style="height: 300px">
@@ -129,15 +151,33 @@ onMounted(load);
 
     <div v-if="lieu.photos?.length" class="card">
       <h3>Photos</h3>
-      <div class="photo-row">
-        <a v-for="p in lieu.photos" :key="p.id" :href="p.url" target="_blank">
-          <img :src="p.url" :alt="p.filename" />
-        </a>
+      <div
+        v-for="cat in [...new Set(lieu.photos.map((p) => p.category || 'general'))]"
+        :key="cat"
+        class="photo-category-group"
+      >
+        <h4>{{ PHOTO_CATEGORY_LABELS[cat] || cat }}</h4>
+        <div class="photo-row">
+          <a
+            v-for="p in lieu.photos.filter((x) => (x.category || 'general') === cat)"
+            :key="p.id"
+            :href="p.url"
+            target="_blank"
+          >
+            <img :src="p.url" :alt="p.filename" />
+          </a>
+        </div>
       </div>
     </div>
 
     <div v-if="auth.isLoggedIn" class="card">
       <h3>Ajouter des photos</h3>
+      <label>Catégorie</label>
+      <select v-model="photoCategory">
+        <option v-for="(label, key) in PHOTO_CATEGORY_LABELS" :key="key" :value="key">
+          {{ label }}
+        </option>
+      </select>
       <input type="file" multiple accept="image/*" @change="(e) => (uploadFiles = e.target.files)" />
       <button class="btn" @click="uploadPhotos">Envoyer</button>
       <RouterLink class="btn secondary" :to="`/lieux/${lieu.id}/editer`">Modifier</RouterLink>

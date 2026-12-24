@@ -3,6 +3,7 @@ import { db } from '../db/knex.js';
 import { formatPublicAuthor, getActivityLabel } from './userProfile.js';
 import { applyRadiusFilter, resolveMapCenter } from '../utils/geo.js';
 import { googleMapsPlaceUrl } from '../utils/googleMapsUrl.js';
+import { parseLieuDetails, DEFAULT_LIEU_DETAILS } from '../schemas/lieuDetails.js';
 
 const MAP_MAX = 500;
 
@@ -21,6 +22,20 @@ const LIEU_FIELDS = [
   'sono_imposee',
   'date_dernier_evenement',
   'type',
+  'capacite_assis',
+  'capacite_debout',
+  'surface_m2',
+  'email',
+  'site_web',
+];
+
+const GEO_PREFILL_FIELDS = [
+  'latitude',
+  'longitude',
+  'ville',
+  'code_postal',
+  'google_place_id',
+  'google_maps_url',
 ];
 
 const SORT_COLUMNS = {
@@ -56,6 +71,12 @@ const LIEU_COLUMNS = [
   'lieux.geocode_error',
   'lieux.google_place_id',
   'lieux.google_maps_url',
+  'lieux.capacite_assis',
+  'lieux.capacite_debout',
+  'lieux.surface_m2',
+  'lieux.email',
+  'lieux.site_web',
+  'lieux.details',
   'lieux.created_at',
   'lieux.updated_at',
   'users.pseudo as auteur_pseudo',
@@ -68,7 +89,48 @@ export function pickLieuBody(body) {
   for (const key of LIEU_FIELDS) {
     if (body[key] !== undefined) data[key] = body[key];
   }
+  if (body.details !== undefined) {
+    data.details = body.details === null ? null : parseLieuDetails(body.details);
+  }
   return data;
+}
+
+/** Champs géo fournis par la recherche Google (évite un re-géocodage). */
+export function pickGeoPrefill(body) {
+  const geo = {};
+  for (const key of GEO_PREFILL_FIELDS) {
+    if (body[key] !== undefined && body[key] !== '') geo[key] = body[key];
+  }
+  if (geo.latitude != null) geo.latitude = Number(geo.latitude);
+  if (geo.longitude != null) geo.longitude = Number(geo.longitude);
+  if (
+    geo.latitude != null &&
+    geo.longitude != null &&
+    geo.google_place_id
+  ) {
+    geo.geocoded_at = new Date();
+    geo.geocode_error = null;
+  }
+  return geo;
+}
+
+export function hasGeoPrefill(body) {
+  const g = pickGeoPrefill(body);
+  return (
+    g.google_place_id &&
+    Number.isFinite(g.latitude) &&
+    Number.isFinite(g.longitude)
+  );
+}
+
+export function parseDetailsForClient(row) {
+  if (!row?.details) return { ...DEFAULT_LIEU_DETAILS };
+  try {
+    const raw = typeof row.details === 'string' ? JSON.parse(row.details) : row.details;
+    return parseLieuDetails(raw);
+  } catch {
+    return { ...DEFAULT_LIEU_DETAILS };
+  }
 }
 
 export function formatAuteur(row) {
@@ -104,12 +166,19 @@ export function formatLieu(row, photos = []) {
     google_place_id: row.google_place_id || null,
     google_maps_url:
       row.google_maps_url || googleMapsPlaceUrl(row.google_place_id, row.nom),
+    capacite_assis: row.capacite_assis != null ? Number(row.capacite_assis) : null,
+    capacite_debout: row.capacite_debout != null ? Number(row.capacite_debout) : null,
+    surface_m2: row.surface_m2 != null ? Number(row.surface_m2) : null,
+    email: row.email || null,
+    site_web: row.site_web || null,
+    details: parseDetailsForClient(row),
     created_at: row.created_at,
     updated_at: row.updated_at,
     photos: photos.map((p) => ({
       id: p.id,
       url: `${config.sitePublicUrl}/uploads/${p.filename}`,
       filename: p.filename,
+      category: p.category || 'general',
       created_at: p.created_at,
     })),
   };

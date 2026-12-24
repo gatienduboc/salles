@@ -9,8 +9,11 @@ import {
   validateLieu,
 } from '../middleware/lieuValidation.js';
 import { geocodeLieuIfNeeded, searchAddressSuggestions } from '../services/geocoding.js';
+import { searchPlaces, resolvePlaceFromGoogleUrl } from '../services/googleGeocoding.js';
 import {
   pickLieuBody,
+  pickGeoPrefill,
+  hasGeoPrefill,
   formatLieu,
   listLieux,
   listLieuxForMap,
@@ -81,6 +84,48 @@ router.get('/lieux/map', optionalAuthenticateJWT, async (req, res, next) => {
   }
 });
 
+router.get(
+  '/lieux/place-search',
+  authenticateJWT,
+  query('q').trim().isLength({ min: 3, max: 200 }),
+  async (req, res, next) => {
+    try {
+      const errors = validationResult(req);
+      if (!errors.isEmpty()) {
+        return res.status(400).json({ errors: errors.array() });
+      }
+      const result = await searchPlaces(req.query.q, req.geocodeOptions);
+      if (result.error && !result.suggestions?.length) {
+        return res.status(400).json({ error: result.error, suggestions: [] });
+      }
+      res.json({ suggestions: result.suggestions, error: result.error || null });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.post(
+  '/lieux/place-from-url',
+  authenticateJWT,
+  body('url').trim().isLength({ min: 10, max: 2000 }),
+  async (req, res, next) => {
+    try {
+      const errors = validationResult(req);
+      if (!errors.isEmpty()) {
+        return res.status(400).json({ errors: errors.array() });
+      }
+      const result = await resolvePlaceFromGoogleUrl(req.body.url, req.geocodeOptions);
+      if (result.error) {
+        return res.status(400).json({ error: result.error });
+      }
+      res.json({ place: result.place });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
 router.get('/lieux/auteurs', async (req, res, next) => {
   try {
     const result = await listLieuxAuteurs(db, req.query);
@@ -129,12 +174,14 @@ router.post(
   validateLieu,
   async (req, res, next) => {
     try {
-      const data = pickLieuBody(req.body);
+      const data = { ...pickLieuBody(req.body), ...pickGeoPrefill(req.body) };
       data.auteur_id = req.user.id;
       if (!data.type) data.type = 'blacklist';
 
       const [id] = await db('lieux').insert(data);
-      await geocodeLieuIfNeeded(db, id, data.adresse, null, req.geocodeOptions);
+      if (!hasGeoPrefill(req.body)) {
+        await geocodeLieuIfNeeded(db, id, data.adresse, null, req.geocodeOptions);
+      }
 
       const lieu = await getLieuWithPhotos(id);
       res.status(201).json(lieu);
@@ -154,7 +201,7 @@ router.put(
       const existing = await db('lieux').where({ id: req.params.id }).first();
       if (!existing) return res.status(404).json({ error: 'Lieu introuvable' });
 
-      const data = pickLieuBody(req.body);
+      const data = { ...pickLieuBody(req.body), ...pickGeoPrefill(req.body) };
       if (Object.keys(data).length === 0) {
         return res.status(400).json({ error: 'Aucun champ à mettre à jour' });
       }
@@ -164,13 +211,16 @@ router.put(
         .update({ ...data, updated_at: db.fn.now() });
 
       const adresse = data.adresse ?? existing.adresse;
-      await geocodeLieuIfNeeded(
-        db,
-        req.params.id,
-        adresse,
-        existing.adresse,
-        req.geocodeOptions
-      );
+      const adresseChanged = data.adresse != null && data.adresse !== existing.adresse;
+      if (!hasGeoPrefill(req.body) && adresseChanged) {
+        await geocodeLieuIfNeeded(
+          db,
+          req.params.id,
+          adresse,
+          existing.adresse,
+          req.geocodeOptions
+        );
+      }
 
       const lieu = await getLieuWithPhotos(req.params.id);
       res.json(lieu);

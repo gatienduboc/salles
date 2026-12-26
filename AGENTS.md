@@ -6,6 +6,7 @@
 - Merge sur `main` → **staging** `salle-dev` sur apps-dev, smoke sur la VM (`127.0.0.1:8084`), puis **prod** sur apps-perso seulement si le staging répond. Si le staging casse, la prod ne bouge pas.
 - Preview : push `preview/**` ou lancement manuel de `deploy-dev.yml`. Un seul staging : le dernier déploiement gagne.
 - Automerge : patchs d'image de même série, et patchs/minors npm. Les majeures restent manuelles, après CI et test staging.
+- Dependabot : correctifs de sécurité npm seulement (`backend/`, `frontend/`), une PR groupée par dossier. Pas de montées de version ordinaires.
 - Prod : VM **apps-perso** (`/opt/salle`), pas apps-clients. Ne jamais `docker compose down -v`.
 
 ## Serveur de dev public

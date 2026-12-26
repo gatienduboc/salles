@@ -1,0 +1,26 @@
+# Correctifs de sécurité uniquement. Pas de montées de version ordinaires.
+# Security updates du dépôt : à activer après merge de ce fichier sur main.
+# Une PR groupée par dossier. Pas d'écosystème docker : Renovate s'en charge.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /backend
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    groups:
+      npm-backend-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
+
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    groups:
+      npm-frontend-security:
+        applies-to: security-updates
+        patterns:
+          - "*"

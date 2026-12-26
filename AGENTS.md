@@ -1,5 +1,13 @@
 # AGENTS.md — Salles
 
+## Git, CI, déploiement
+- Répondre en français. Branche → PR → merge. Ne pas travailler sur `main`.
+- **CI** (`.github/workflows/ci.yml`) : tests API, tests web, build des images. **gitleaks** à part.
+- Merge sur `main` → **staging** `salle-dev` sur apps-dev, smoke sur la VM (`127.0.0.1:8084`), puis **prod** sur apps-perso seulement si le staging répond. Si le staging casse, la prod ne bouge pas.
+- Preview : push `preview/**` ou lancement manuel de `deploy-dev.yml`. Un seul staging : le dernier déploiement gagne.
+- Automerge : patchs d'image de même série, et patchs/minors npm. Les majeures restent manuelles, après CI et test staging.
+- Prod : VM **apps-perso** (`/opt/salle`), pas apps-clients. Ne jamais `docker compose down -v`.
+
 ## Serveur de dev public
 
 Le serveur de dev n'est pas exposé sans le groupe Pocket ID `edge-dev`.

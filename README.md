@@ -11,7 +11,7 @@ Répertoire collaboratif de **lieux de réception** — fiches **recommandées**
 
 Compte démo : `demo@salles.local` / `password123`
 
-Voir [docs/development.md](docs/development.md). `make prod-up` n'est pas le déploiement de l'URL publique.
+Voir [docs/development.md](docs/development.md) et [docs/deployment.md](docs/deployment.md). Un merge sur `main` déploie le staging, puis la prod sur apps-perso si le staging répond. `make prod-up` n'est pas le déploiement de l'URL publique.
 
 ## Tests
 

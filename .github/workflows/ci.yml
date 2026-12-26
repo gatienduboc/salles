@@ -1,0 +1,131 @@
+name: CI
+
+# PR and non-main pushes. GitHub-hosted: no Daenerys access, no secrets.
+on:
+  pull_request:
+  push:
+    branches-ignore: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  api:
+    name: api
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MYSQL_ROOT_PASSWORD: salles
+          MYSQL_DATABASE: salles_test
+          MYSQL_USER: salles
+          MYSQL_PASSWORD: salles
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      NODE_ENV: test
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      MYSQL_USER: salles
+      MYSQL_PASSWORD: salles
+      MYSQL_DATABASE: salles
+      MYSQL_DATABASE_TEST: salles_test
+      JWT_SECRET: test-jwt-secret
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Detect Node version from the API image
+        id: node
+        run: |
+          set -euo pipefail
+          ver=$(awk '/^FROM node:/{print $2; exit}' backend/Dockerfile | sed -E 's/^node://; s/-.*//')
+          echo "version=${ver}" >> "$GITHUB_OUTPUT"
+          echo "API Node ${ver}"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ steps.node.outputs.version }}
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install API dependencies
+        working-directory: backend
+        run: npm ci
+
+      - name: API tests
+        working-directory: backend
+        run: npx vitest run
+
+  web:
+    name: web
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # Node 25+ expose un localStorage natif qui masque celui de jsdom.
+      NODE_OPTIONS: --no-experimental-webstorage
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Detect Node version from the web image
+        id: node
+        run: |
+          set -euo pipefail
+          ver=$(awk '/^FROM node:/{print $2; exit}' frontend/Dockerfile | sed -E 's/^node://; s/-.*//')
+          echo "version=${ver}" >> "$GITHUB_OUTPUT"
+          echo "Web Node ${ver}"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ steps.node.outputs.version }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install web dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Web tests
+        working-directory: frontend
+        run: npm test
+
+      - name: Build web
+        working-directory: frontend
+        run: npm run build
+
+  images:
+    name: images
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build API and web images
+        run: |
+          set -euo pipefail
+          docker build -t salles-api:ci ./backend
+          docker build -t salles-web:ci ./frontend
+
+      - name: Smoke the web image
+        run: |
+          set -euo pipefail
+          # nginx resolves upstream backend at start; the API is not needed for GET /.
+          docker run -d --add-host backend:127.0.0.1 --name salles-web-ci -p 8080:80 salles-web:ci
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/ || true)
+            [ "$code" = "200" ] && exit 0
+            sleep 1
+          done
+          docker logs salles-web-ci
+          exit 1

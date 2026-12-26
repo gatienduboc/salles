@@ -1,0 +1,100 @@
+# Salles dev sur apps-dev, derrière edge-dev (file provider).
+# Le code est bind-monté (même rôle que docker-compose.dev.yml).
+# Pas de réseau Traefik external : Vite est publié sur le port 8084.
+# Le pare-feu de la VM n'accepte ce port que depuis edge-dev.
+# MariaDB reste sur 127.0.0.1:3308 (3307 est poll-dev).
+# Ne jamais `docker compose down -v`.
+
+name: salle-dev
+
+networks:
+  internal:
+    driver: bridge
+
+services:
+  db:
+    image: mariadb:10.11
+    container_name: salle-dev-db
+    restart: unless-stopped
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci --innodb-buffer-pool-size=256M
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-salles}
+      MYSQL_USER: ${MYSQL_USER:-salles}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+    ports:
+      - "127.0.0.1:3308:3306"
+    volumes:
+      - ./data/mariadb:/var/lib/mysql
+    networks:
+      - internal
+    mem_limit: 768m
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+  backend:
+    image: node:26-alpine
+    container_name: salle-dev-api
+    working_dir: /app
+    command: sh -c "npm ci && npx knex migrate:latest && npm run dev"
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: development
+      PORT: "3000"
+      DB_HOST: db
+      DB_PORT: "3306"
+      MYSQL_USER: ${MYSQL_USER:-salles}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-salles}
+      JWT_SECRET: ${JWT_SECRET}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-7d}
+      CORS_ORIGIN: https://salle-dev.gatien-duboc.fr
+      UPLOAD_DIR: /app/uploads
+      API_PUBLIC_URL: https://salle-dev.gatien-duboc.fr
+      SITE_PUBLIC_URL: https://salle-dev.gatien-duboc.fr
+      NOMINATIM_USER_AGENT: ${NOMINATIM_USER_AGENT}
+      GOOGLE_MAPS_API_KEY: ${GOOGLE_MAPS_API_KEY:-}
+      GOOGLE_MAPS_MIN_INTERVAL_MS: ${GOOGLE_MAPS_MIN_INTERVAL_MS:-250}
+      GOOGLE_MAPS_TIMEOUT_MS: ${GOOGLE_MAPS_TIMEOUT_MS:-8000}
+    volumes:
+      - ./backend:/app
+      - backend_node_modules:/app/node_modules
+      - ./data/uploads:/app/uploads
+    networks:
+      - internal
+    mem_limit: 1g
+    depends_on:
+      db:
+        condition: service_healthy
+
+  frontend:
+    image: node:26-alpine
+    container_name: salle-dev-web
+    working_dir: /app
+    command: sh -c "npm ci && npm run dev -- --host 0.0.0.0"
+    restart: unless-stopped
+    environment:
+      # Node 25+ expose un localStorage natif qui masque celui de jsdom (tests Vitest).
+      NODE_OPTIONS: --no-experimental-webstorage
+      VITE_API_BASE_URL: https://salle-dev.gatien-duboc.fr/api
+      VITE_PROXY_TARGET: http://backend:3000
+      VITE_HMR_HOST: salle-dev.gatien-duboc.fr
+    ports:
+      - "8084:5173"
+    volumes:
+      - ./frontend:/app
+      - frontend_node_modules:/app/node_modules
+    networks:
+      - internal
+    mem_limit: 1g
+    depends_on:
+      - backend
+
+volumes:
+  backend_node_modules:
+  frontend_node_modules:

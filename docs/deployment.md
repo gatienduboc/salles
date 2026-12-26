@@ -16,25 +16,14 @@
 
 https://salle.gatien-duboc.fr tourne sur la VM `apps-perso`, dans `/opt/salle` : un clone de ce dépôt sur `main`, plus un `.env` hors git. **Ne rien modifier directement sur le serveur** : une mise à jour écraserait le changement.
 
-Le serveur n'a pas de clé pour lire ce dépôt privé : `git pull` y échoue. Le code arrive donc par un bundle, depuis un clone à jour sur le poste.
+Un merge sur `main` déploie d'abord le staging (`salle-dev` sur apps-dev), vérifie que l'accueil et `/api/health` répondent, puis seulement ensuite la production sur apps-perso. Si le staging casse, la prod ne bouge pas.
 
-```bash
-# Sur le poste
-git fetch origin && git bundle create salle.bundle origin/main
-scp salle.bundle apps-perso:/tmp/
+Le workflow `deploy.yml` se connecte en SSH, met à jour le clone, puis reconstruit les images. `GIT_SHA` inscrit le commit dans les images.
 
-# Sur apps-perso
-cd /opt/salle
-git status --short        # doit être vide
-git fetch /tmp/salle.bundle refs/remotes/origin/main:refs/remotes/origin/main
-git merge --ff-only origin/main
-GIT_SHA=$(git rev-parse HEAD) docker compose up -d --build
-```
-
-- `GIT_SHA` inscrit le commit dans les images : le contrôle nocturne d'ops-mcp compare ce commit à `main`.
 - Les migrations s'exécutent au démarrage du backend. Faire un dump avant une version qui en ajoute, ou avant un changement de MariaDB.
-- Contrôles : `docker compose ps`, l'accueil et `/api/health`.
+- Contrôles : `docker compose ps`, l'accueil et `/health` sur l'API.
 - Pas de réseau Traefik local : `edge-prod` route vers les ports 8088 (web) et 8089 (API).
+- Ne jamais `docker compose down -v`. Les volumes `./data/mariadb` et `./data/uploads` restent en place.
 
 ## Sauvegardes
 

@@ -1,0 +1,171 @@
+name: Automerge low-risk PRs
+
+# Private repo without branch protection: GitHub auto-merge would not wait for CI.
+# Merge only after CI and gitleaks are green, and only for:
+#   - patch image bumps (Dockerfile / compose), same series
+#   - npm patch/minor updates that only touch package.json / lockfiles
+# Majors (Node, MariaDB series, vitest, …) stay manual.
+on:
+  workflow_run:
+    workflows: ["CI", "gitleaks"]
+    types: [completed]
+
+permissions:
+  contents: write
+  pull-requests: write
+  checks: read
+  actions: write
+
+jobs:
+  automerge:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Merge if the PR is a green low-risk patch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          set -euo pipefail
+
+          pr_json=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$HEAD_BRANCH" --state open --json number,isDraft,baseRefName,headRefOid,mergeable)
+          pr_count=$(printf '%s' "$pr_json" | jq 'length')
+          if [ "$pr_count" != "1" ]; then
+            echo "No unique open PR for $HEAD_BRANCH"
+            exit 0
+          fi
+
+          number=$(printf '%s' "$pr_json" | jq -r '.[0].number')
+          draft=$(printf '%s' "$pr_json" | jq -r '.[0].isDraft')
+          base=$(printf '%s' "$pr_json" | jq -r '.[0].baseRefName')
+          sha=$(printf '%s' "$pr_json" | jq -r '.[0].headRefOid')
+          mergeable=$(printf '%s' "$pr_json" | jq -r '.[0].mergeable')
+
+          if [ "$draft" = "true" ] || [ "$base" != "main" ] || [ "$sha" != "$HEAD_SHA" ]; then
+            echo "PR #$number skipped (draft=$draft base=$base sha=$sha)"
+            exit 0
+          fi
+          if [ "$mergeable" = "CONFLICTING" ]; then
+            echo "PR #$number has conflicts"
+            exit 0
+          fi
+
+          checks=$(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/check-runs" --paginate)
+          api=$(printf '%s' "$checks" | jq -r '[.check_runs[] | select(.name=="api")] | last | .conclusion // empty')
+          web=$(printf '%s' "$checks" | jq -r '[.check_runs[] | select(.name=="web")] | last | .conclusion // empty')
+          images=$(printf '%s' "$checks" | jq -r '[.check_runs[] | select(.name=="images")] | last | .conclusion // empty')
+          leaks=$(printf '%s' "$checks" | jq -r '[.check_runs[] | select(.name=="gitleaks")] | last | .conclusion // empty')
+          if [ "$api" != "success" ] || [ "$web" != "success" ] || [ "$images" != "success" ] || [ "$leaks" != "success" ]; then
+            echo "PR #$number waiting for checks (api=$api web=$web images=$images gitleaks=$leaks)"
+            exit 0
+          fi
+
+          files=$(gh pr diff "$number" --repo "$GITHUB_REPOSITORY" --name-only)
+          if [ -z "$files" ]; then
+            echo "PR #$number has no files"
+            exit 0
+          fi
+
+          cat > /tmp/check-image-patch.py <<'PY'
+          import re, sys
+          diff = sys.stdin.read()
+          image_re = re.compile(r"(?:FROM|image:)\s+([^\s]+)", re.I)
+          old, new = [], []
+          for line in diff.splitlines():
+              if line.startswith("+++") or line.startswith("---"):
+                  continue
+              m = image_re.search(line)
+              if not m:
+                  continue
+              (old if line.startswith("-") else new if line.startswith("+") else []).append(m.group(1))
+          if not old or len(old) != len(new):
+              sys.exit(1)
+
+          def parts(ref):
+              name = ref.split("@", 1)[0]
+              if ":" not in name:
+                  return name, ""
+              return name.rsplit(":", 1)
+
+          def series(tag):
+              nums = re.findall(r"\d+", tag)
+              if not nums:
+                  return None
+              return tuple(nums[:2] if len(nums) >= 2 else nums[:1])
+
+          for a, b in zip(old, new):
+              an, at = parts(a)
+              bn, bt = parts(b)
+              if an != bn or series(at) is None or series(at) != series(bt):
+                  sys.exit(1)
+          PY
+
+          cat > /tmp/check-npm-patch.py <<'PY'
+          import re, sys
+
+          def major(ver):
+              m = re.search(r"(\d+)", ver or "")
+              return int(m.group(1)) if m else None
+
+          diff = sys.stdin.read()
+          current = None
+          old_vers, new_vers = [], []
+          for line in diff.splitlines():
+              if line.startswith("+++ b/"):
+                  current = line[6:]
+                  continue
+              if not current or not current.endswith("package.json"):
+                  continue
+              m = re.search(r'^([+-])\s+"([^"]+)":\s+"([^"]+)"', line)
+              if not m:
+                  continue
+              sign, name, ver = m.groups()
+              if name in {"name", "version", "private", "type", "description"}:
+                  continue
+              (old_vers if sign == "-" else new_vers).append((name, ver))
+          if not old_vers and not new_vers:
+              sys.exit(0)
+          old_map, new_map = {}, {}
+          for name, ver in old_vers:
+              old_map.setdefault(name, []).append(ver)
+          for name, ver in new_vers:
+              new_map.setdefault(name, []).append(ver)
+          if set(old_map) != set(new_map):
+              sys.exit(1)
+          for name in old_map:
+              for a, b in zip(old_map[name], new_map[name]):
+                  ma, mb = major(a), major(b)
+                  if ma is None or mb is None or ma != mb:
+                      sys.exit(1)
+          sys.exit(0)
+          PY
+
+          image_only=0
+          npm_only=0
+          if ! printf '%s\n' "$files" | grep -Evq '(^|/)(Dockerfile|docker-compose[^/]*\.ya?ml)$'; then
+            image_only=1
+          fi
+          if ! printf '%s\n' "$files" | grep -Evq '(^|/)(package\.json|package-lock\.json)$'; then
+            npm_only=1
+          fi
+
+          if [ "$image_only" = "1" ]; then
+            if ! gh pr diff "$number" --repo "$GITHUB_REPOSITORY" | python3 /tmp/check-image-patch.py; then
+              echo "PR #$number changes an image series or is not a patch"
+              exit 0
+            fi
+          elif [ "$npm_only" = "1" ]; then
+            if ! gh pr diff "$number" --repo "$GITHUB_REPOSITORY" | python3 /tmp/check-npm-patch.py; then
+              echo "PR #$number is an npm major or not a simple dependency patch"
+              exit 0
+            fi
+          else
+            echo "PR #$number is not a low-risk image or npm patch"
+            exit 0
+          fi
+
+          echo "Merging PR #$number"
+          gh pr merge "$number" --repo "$GITHUB_REPOSITORY" --merge
+          # Merges made with GITHUB_TOKEN do not trigger push workflows.
+          gh workflow run deploy.yml --repo "$GITHUB_REPOSITORY" --ref main

@@ -1,0 +1,154 @@
+name: Deploy Salles
+
+# Merge on main:
+#   1. staging on apps-dev (salle-dev) + smoke on the VM
+#   2. production on apps-perso only if staging answered 200
+# Volumes MariaDB + uploads are kept (never down -v).
+# The public staging URL requires Pocket ID, and apps-dev only accepts
+# port 8084 from edge-dev, so the smoke runs on the VM.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+concurrency:
+  group: deploy-salles-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  staging:
+    name: Staging salle-dev
+    runs-on: [self-hosted, daenerys]
+    environment:
+      name: dev
+      url: https://salle-dev.gatien-duboc.fr
+    steps:
+      - name: Deploy main on apps-dev
+        run: |
+          set -euo pipefail
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new \
+            -i /home/gha/.ssh/gha-runner-deploy root@10.20.0.33 bash -s <<'REMOTE'
+          set -euo pipefail
+          DIR=/opt/salle/dev
+          export GIT_SSH_COMMAND="ssh -i /root/.ssh/salles-github -o IdentitiesOnly=yes"
+          g() { git -c safe.directory="$DIR" -C "$DIR" "$@"; }
+
+          g fetch --prune origin
+          # Drop leftover untracked copies of files that main now tracks.
+          # Keep .env (ignored) and persistent data/.
+          g reset --hard
+          g clean -fd -e .env -e data/
+          g checkout --force --detach origin/main
+          g log --oneline -1
+          chown -R debian:debian "$DIR"
+          chown -R 999:systemd-journal "$DIR/data/mariadb" || true
+          chown root:root "$DIR/.env"
+          chmod 600 "$DIR/.env"
+
+          cd "$DIR"
+          [ -f .env ] || { echo "ERROR: missing $DIR/.env" >&2; exit 1; }
+          [ -f docker-compose.edge-dev.yml ] || { echo "ERROR: docker-compose.edge-dev.yml missing" >&2; exit 1; }
+          CFG=$(docker compose -p salle-dev -f docker-compose.edge-dev.yml config)
+          if printf '%s\n' "$CFG" | grep -Eq 'salle_gatien-duboc_fr|/opt/salle[^-]|10\.20\.0\.23'; then
+            echo "ERROR: staging compose references production resources, aborting" >&2
+            exit 1
+          fi
+          docker compose -p salle-dev -f docker-compose.edge-dev.yml up -d --force-recreate backend frontend
+          docker compose -p salle-dev -f docker-compose.edge-dev.yml ps
+          REMOTE
+
+      - name: Check staging answers
+        run: |
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new \
+            -i /home/gha/.ssh/gha-runner-deploy root@10.20.0.33 bash -s <<'REMOTE'
+          for i in $(seq 1 36); do
+            code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 http://127.0.0.1:8084/ || true)
+            health=$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 http://127.0.0.1:8084/api/health || true)
+            echo "attempt $i: /=$code health=$health"
+            if [ "$code" = "200" ] && [ "$health" = "200" ]; then exit 0; fi
+            sleep 5
+          done
+          echo "Staging did not answer 200 within 180 s" >&2
+          docker logs --tail=80 salle-dev-api || true
+          docker logs --tail=80 salle-dev-web || true
+          exit 1
+          REMOTE
+
+  production:
+    name: Production salle
+    needs: staging
+    runs-on: [self-hosted, daenerys]
+    environment:
+      name: production
+      url: https://salle.gatien-duboc.fr
+    steps:
+      - name: Deploy on apps-perso
+        run: |
+          set -euo pipefail
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new \
+            -i /home/gha/.ssh/gha-runner-deploy root@10.20.0.23 bash -s <<'REMOTE'
+          set -euo pipefail
+          DEPLOY_DIR=/opt/salle
+          ENV_BACKUP=/opt/salle.env
+          REPO=git@github.com:gatienduboc/salles.git
+          mkdir -p ~/.ssh "$DEPLOY_DIR"
+          ssh-keyscan github.com >> ~/.ssh/known_hosts 2>/dev/null || true
+
+          if [ -f "$DEPLOY_DIR/.env" ]; then
+            cp -a "$DEPLOY_DIR/.env" "$ENV_BACKUP"
+          fi
+
+          if [ ! -d "$DEPLOY_DIR/.git" ]; then
+            GIT_SSH_COMMAND="ssh -i /root/.ssh/salles-github -o IdentitiesOnly=yes" \
+              git clone "$REPO" "$DEPLOY_DIR"
+          fi
+
+          cd "$DEPLOY_DIR"
+          GIT_SSH_COMMAND="ssh -i /root/.ssh/salles-github -o IdentitiesOnly=yes" git fetch origin
+          git checkout main
+          git reset --hard origin/main
+          git clean -fd -e .env -e data/
+          git log --oneline -1
+          chown -R debian:debian "$DEPLOY_DIR"
+          chown -R 999:systemd-journal "$DEPLOY_DIR/data/mariadb" || true
+          chmod 600 "$DEPLOY_DIR/.env" 2>/dev/null || true
+
+          if [ -f "$ENV_BACKUP" ]; then
+            cp -a "$ENV_BACKUP" "$DEPLOY_DIR/.env"
+            chmod 600 "$DEPLOY_DIR/.env" "$ENV_BACKUP"
+          else
+            echo "ERROR: missing $ENV_BACKUP" >&2
+            exit 1
+          fi
+
+          if [ ! -f docker-compose.yml ]; then
+            echo "ERROR: missing docker-compose.yml" >&2
+            exit 1
+          fi
+
+          export GIT_SHA
+          GIT_SHA=$(git rev-parse HEAD)
+          docker compose -p salle -f docker-compose.yml up -d --build --remove-orphans
+          docker image prune -f || true
+          docker compose -p salle -f docker-compose.yml ps
+          REMOTE
+
+      - name: Check the site answers
+        run: |
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new \
+            -i /home/gha/.ssh/gha-runner-deploy root@10.20.0.23 bash -s <<'REMOTE'
+          for i in $(seq 1 36); do
+            code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 http://10.20.0.23:8088/ || true)
+            health=$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 http://10.20.0.23:8089/health || true)
+            echo "attempt $i: /=$code health=$health"
+            if [ "$code" = "200" ] && [ "$health" = "200" ]; then exit 0; fi
+            sleep 5
+          done
+          echo "Production did not answer 200 within 180 s" >&2
+          docker logs --tail=80 salle_gatien-duboc_fr-api || true
+          docker logs --tail=80 salle_gatien-duboc_fr-web || true
+          exit 1
+          REMOTE

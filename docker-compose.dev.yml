@@ -39,7 +39,7 @@ services:
 
   backend:
     container_name: ${FULLNAME}-api-dev
-    image: node:22-alpine
+    image: node:26-alpine
     user: node
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
@@ -80,7 +80,7 @@ services:
 
   frontend:
     container_name: ${FULLNAME}-web-dev
-    image: node:22-alpine
+    image: node:26-alpine
     user: node
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]

@@ -106,12 +106,13 @@ jobs:
               git clone "$REPO" "$DEPLOY_DIR"
           fi
 
-          cd "$DEPLOY_DIR"
-          GIT_SSH_COMMAND="ssh -i /root/.ssh/salles-github -o IdentitiesOnly=yes" git fetch origin
-          git checkout main
-          git reset --hard origin/main
-          git clean -fd -e .env -e data/
-          git log --oneline -1
+          export GIT_SSH_COMMAND="ssh -i /root/.ssh/salles-github -o IdentitiesOnly=yes"
+          g() { git -c safe.directory="$DEPLOY_DIR" -C "$DEPLOY_DIR" "$@"; }
+          g fetch origin
+          g checkout main
+          g reset --hard origin/main
+          g clean -fd -e .env -e data/
+          g log --oneline -1
           chown -R debian:debian "$DEPLOY_DIR"
           chown -R 999:systemd-journal "$DEPLOY_DIR/data/mariadb" || true
           chmod 600 "$DEPLOY_DIR/.env" 2>/dev/null || true
@@ -124,13 +125,14 @@ jobs:
             exit 1
           fi
 
+          cd "$DEPLOY_DIR"
           if [ ! -f docker-compose.yml ]; then
             echo "ERROR: missing docker-compose.yml" >&2
             exit 1
           fi
 
           export GIT_SHA
-          GIT_SHA=$(git rev-parse HEAD)
+          GIT_SHA=$(g rev-parse HEAD)
           docker compose -p salle -f docker-compose.yml up -d --build --remove-orphans
           docker image prune -f || true
           docker compose -p salle -f docker-compose.yml ps

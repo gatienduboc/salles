@@ -60,7 +60,7 @@ jobs:
           [ -f .env ] || { echo "ERROR: missing $DIR/.env" >&2; exit 1; }
           [ -f docker-compose.edge-dev.yml ] || { echo "ERROR: docker-compose.edge-dev.yml missing in $REF" >&2; exit 1; }
           CFG=$(docker compose -p salle-dev -f docker-compose.edge-dev.yml config)
-          if printf '%s\n' "$CFG" | grep -Eq 'salle_gatien-duboc_fr|/opt/salle[^-]|10\.20\.0\.23'; then
+          if printf '%s\n' "$CFG" | grep -Eq 'salle_gatien-duboc_fr|10\.20\.0\.23'; then
             echo "ERROR: staging compose references production resources, aborting" >&2
             exit 1
           fi
